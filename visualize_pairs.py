@@ -41,7 +41,7 @@ import make_pairs
 ODOMETRY_DIR = config.ODOMETRY_DIR   # folder set in config.py
 OUT_DIR = config.ODOMETRY_DIR / "vis"   # where the s key saves the inspector figure
 FRAME_A = 530           # frame indices (rows of trajectory.csv); any two frames
-FRAME_B = 532
+FRAME_B = 550
 PLOT_2D = True           # correspondence inspector
 PLOT_3D = False          # Open3D window (blocks until closed, then the inspector opens)
 # matching parameters (ICP, thresholds, ...) are taken from make_pairs.cfg

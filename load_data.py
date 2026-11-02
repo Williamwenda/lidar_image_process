@@ -7,7 +7,7 @@ import config
 
 ######## Parameters (edit by hand) ########
 FRAMES_DIR = config.ODOMETRY_DIR / "frames"   # from run_odometry.py (folder set in config.py)
-PAIRS_DIR = config.PAIRS_DIR / "pairs"        # from make_pairs.py
+PAIRS_DIR = config.PAIRS_DIR                  # from make_pairs.py
 NUM_FILES = 1                                       # how many files of each kind to print
 
 

@@ -4,3 +4,6 @@ outputs/
 # Python
 __pycache__/
 *.pyc
+
+# documents and slides (kept locally, not in the repo)
+doc/

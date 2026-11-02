@@ -51,7 +51,7 @@ stop instead of overwriting results already in it.
 |---|---|
 | `config.py` | The bag (`BAG`) and the results folder (`FOLDER_NAME`), used by every script. |
 | `run_odometry.py` | **Step 1 entry point.** Reads the bag, runs preprocessing → odometry → map update for every scan, saves the frames. |
-| `make_pairs.py` | **Step 2 entry point.** Matches frame pairs: sequential (`frame_gap`, `stride`) or a list of any two frames (`frame_pairs`). `match_frames` / `match_frame_ids` match two arbitrary frames: odometry pose chain as the initial guess, ICP refinement, correspondences, and a notice when the match fails. |
+| `make_pairs.py` | **Step 2 entry point.** Matches frame pairs with different viewpoints, chosen from the odometry positions: keyframes every `keyframe_spacing`, `pairs_per_bin` partners per distance bin `dist_bins`, cheap overlap filter `min_overlap`; ICP from perturbed guesses must agree (`icp_restarts`). `match_frames` / `match_frame_ids` match two arbitrary frames: odometry pose chain as the initial guess, ICP refinement, correspondences, and a notice when the match fails. |
 | `visualize_odometry.py` | Trajectory plot, map rebuilt from the odometry, and two frames aligned by the odometry (Open3D windows + saved files). |
 | `visualize_pairs.py` | Matches two arbitrary frames (`FRAME_A`, `FRAME_B`) and opens a correspondence inspector: images A and B one above the other; click a pixel in either to draw a line to its sub-pixel match, and see the local patches, flow, ranges, cycle error and 3-D error. Matches can also be listed by hand (`PIXELS_A`) or sampled (`NUM_RANDOM`). Optional 3-D view of the two point clouds (`PLOT_3D`). |
 | `load_data.py` | Prints the content (keys, shapes, ranges) of saved frame and pair files. |
@@ -105,10 +105,12 @@ make_pairs.py
 
 ### `outputs/<FOLDER_NAME>/pairs/` (from `make_pairs.py`)
 
-- `pairs/<A>_<B>.npz` (frame ids = rows of `trajectory.csv`): `signal_A/B`, `reflec_A/B`, `range_A/B`, and:
+- `<A>_<B>.npz` (frame ids = rows of `trajectory.csv`): `signal_A/B`, `reflec_A/B`, `range_A/B`, and:
   - `corr_AB` (H, W, 2): (row, col) in B for every pixel of A, NaN = no match. `corr_BA` is the reverse.
   - `corr_range_AB/BA`: range of the matched point [m], useful to filter or weight matches.
   - `T_AB` (refined), `T_AB_odom`, stamps, ICP fitness / rmse.
+- `index.csv`: every pair tried, also the failed ones: positions, distance, rotation, predicted overlap,
+  ICP numbers, correspondences, `result` (`ok` or why it failed).
 
 Columns wrap around 360°: `col` is in [0, W), and a value in (W-1, W) lies between the last and the
 first column. With `rotate180=True` (default), images and correspondences are rotated for the
