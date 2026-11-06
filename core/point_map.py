@@ -5,7 +5,7 @@ Sliding voxel map used as the ICP target (simplified version of vtr's odometry_m
   * Every voxel touched by a new scan gets its life time reset; all points then lose one life,
     and points that were not observed for `point_life_time` scans are removed.
   * Normals and planarity scores are recomputed for the touched points from their neighbours
-    within 3 voxels: normal = smallest eigenvector, normal_score = (l1 - l0) / l2 (vtr's formula).
+    within 3 voxels: normal = smallest eigenvector, normal_score = (l1 - l0) / l2.
 """
 import numpy as np
 from scipy.spatial import cKDTree

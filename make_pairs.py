@@ -1,5 +1,5 @@
 """
-Step 3: build image pairs with ground-truth pixel correspondences from the frames saved by
+Build image pairs with ground-truth pixel correspondences from the frames saved by
 run_odometry.py.
 
 Any two frames can be matched (match_frames / match_frame_ids), e.g. frames seen from very
@@ -28,7 +28,9 @@ For a pair (A, B):
      distortion (re_mdist; the column, and so the transform, depends on where the point lands,
      hence a fixed-point iteration) -> project with the Ouster model -> sub-pixel (row, col) in
      B's raw image. Keep the match if it is inside B's FOV, B has a return there with a matching
-     range (occlusion check), and the B -> A match comes back within cycle_tol px.
+     range (occlusion check), and the B -> A match comes back within cycle_tol px. The round-trip
+     error is saved (cycle_err_AB / _BA), so a stricter tolerance can be chosen when loading: it grows
+     with the scale change (a surface seen from farther in B is sampled more coarsely there).
 
 Reads outputs/<FOLDER_NAME>/odometry and writes to <out_dir> = outputs/<FOLDER_NAME>/pairs (config.py).
 
@@ -37,6 +39,8 @@ Saved per pair (<out_dir>/<frame A>_<frame B>.npz, H x W = 128 x 1024):
     range_A, range_B           : (H, W) float32 raw range [m], 0 = no return
     corr_AB                    : (H, W, 2) float32 (row, col) in B for every pixel of A, NaN = no match
     corr_BA                    : (H, W, 2) float32 (row, col) in A for every pixel of B, NaN = no match
+    cycle_err_AB, cycle_err_BA : (H, W) float32 A -> B -> A (B -> A -> B) round-trip error [px] of each
+                                 correspondence (<= cycle_tol), NaN = no match
     corr_range_AB, corr_range_BA : (H, W) float32 range of the matched point in the other scan [m]
                                  (the GT is less accurate at short range; use it to filter / weight)
     T_AB, T_AB_odom            : (4, 4) refined and odometry-only relative pose
@@ -68,7 +72,7 @@ cfg = SimpleNamespace(
     # which pairs (see the top of this file); frames = indices into the sorted list of saved frames
     first_frame=10,                   # skip the first frames while the odometry velocity settles
     max_pairs=None,                   # stop after this many pairs (None = no limit)
-    keyframe_spacing=1.0,             # [m] travelled between keyframes
+    keyframe_spacing=0.5,             # [m] travelled between keyframes
     dist_bins=(1.0, 3.0, 6.0, 10.0, 15.0),   # [m] edges of the horizontal distance bins between A and B
     pairs_per_bin=1,                  # partners each keyframe picks in every bin
     min_overlap=0.10,                 # skip a candidate if B sees less of A (predict_overlap) before ICP
@@ -97,7 +101,8 @@ cfg = SimpleNamespace(
                           # also iterated from the other end of the scan [columns]
     range_abs_tol=0.10,   # [m]
     range_rel_tol=0.02,   # fraction of range
-    cycle_tol=1.0,        # max A -> B -> A error [px], < 0 disables
+    cycle_tol=2.0,        # max A -> B -> A error [px] of a saved correspondence, < 0 disables (the error is
+                          # saved: 1 px keeps ~half of the 6-15 m pairs' correspondences, so choose when loading)
 
     # output
     rotate180=True,       # rotate images + correspondences (upside-down mount on the Warthog)
@@ -275,18 +280,23 @@ def compute_correspondences(src, dst, T_dst_src, model, cfg):
     return corr, corr_range
 
 
-def cycle_check(corr_ab, corr_ba, max_err):
-    """Mask (H, W) of A->B matches whose B->A match comes back within max_err px."""
+def cycle_error(corr_ab, corr_ba):
+    """A -> B -> A round-trip error (H, W) [px] of every A->B match: NaN = no A->B match, inf = no way back."""
     H, W = corr_ab.shape[:2]
-    keep = np.zeros((H, W), dtype=bool)
+    err_map = np.full((H, W), np.nan, dtype=np.float32)
     rows, cols = np.nonzero(np.isfinite(corr_ab[..., 0]))
     row_b = np.clip(np.rint(corr_ab[rows, cols, 0]).astype(np.int64), 0, H - 1)
     col_b = np.mod(np.rint(corr_ab[rows, cols, 1]).astype(np.int64), W)
     back = corr_ba[row_b, col_b]
     d_col = np.abs((back[:, 1] - cols + W / 2) % W - W / 2)
     err = np.hypot(back[:, 0] - rows, d_col)
-    keep[rows, cols] = err <= max_err  # NaN (no way back) -> False
-    return keep
+    err_map[rows, cols] = np.where(np.isfinite(err), err, np.inf)
+    return err_map
+
+
+def cycle_check(corr_ab, corr_ba, max_err):
+    """Mask (H, W) of A->B matches whose B->A match comes back within max_err px."""
+    return cycle_error(corr_ab, corr_ba) <= max_err  # NaN / inf -> False
 
 
 def explain_no_match(src, dst, T_dst_src, row, col, model, cfg, names=("A", "B")):
@@ -424,11 +434,11 @@ def match_frames(fa, fb, model, cfg, info=None):
     # (3) correspondences in both directions + round-trip check
     corr_ab, range_ab = compute_correspondences(fa, fb, np.linalg.inv(T_AB), model, cfg)
     corr_ba, range_ba = compute_correspondences(fb, fa, T_AB, model, cfg)
+    err_ab, err_ba = cycle_error(corr_ab, corr_ba), cycle_error(corr_ba, corr_ab)
     if cfg.cycle_tol >= 0:
-        keep_ab = cycle_check(corr_ab, corr_ba, cfg.cycle_tol)
-        keep_ba = cycle_check(corr_ba, corr_ab, cfg.cycle_tol)
-        corr_ab[~keep_ab], range_ab[~keep_ab] = np.nan, np.nan
-        corr_ba[~keep_ba], range_ba[~keep_ba] = np.nan, np.nan
+        for corr, rng, err in ((corr_ab, range_ab, err_ab), (corr_ba, range_ba, err_ba)):
+            drop = ~(err <= cfg.cycle_tol)
+            corr[drop], rng[drop], err[drop] = np.nan, np.nan, np.nan
     num_matches = int(np.isfinite(corr_ab[..., 0]).sum())
     info.update(num_matches=num_matches, match_ratio=num_matches / (model.H * model.W))
     if num_matches < cfg.min_matches:
@@ -437,7 +447,7 @@ def match_frames(fa, fb, model, cfg, info=None):
 
     pair = dict(signal_A=fa["signal"], signal_B=fb["signal"], reflec_A=fa["reflec"], reflec_B=fb["reflec"],
                 range_A=fa["range"], range_B=fb["range"], corr_AB=corr_ab, corr_BA=corr_ba,
-                corr_range_AB=range_ab, corr_range_BA=range_ba, T_AB=T_AB, T_AB_odom=T_AB_odom,
+                corr_range_AB=range_ab, corr_range_BA=range_ba, cycle_err_AB=err_ab, cycle_err_BA=err_ba, T_AB=T_AB, T_AB_odom=T_AB_odom,
                 stamp_A=fa["stamp_ns"], stamp_B=fb["stamp_ns"], icp_fitness=fitness, icp_rmse=rmse)
     info["result"] = "ok"
     message = (f"ok ({apart}): fitness {fitness:.2f}, ICP - odometry {d_trans * 100:.1f} cm / {d_rot:.2f} deg, "
@@ -462,7 +472,7 @@ def save_pair(pair, out_dir, model, cfg):
     data = dict(pair)
     if cfg.rotate180:
         for key in ["signal_A", "signal_B", "reflec_A", "reflec_B", "range_A", "range_B",
-                    "corr_range_AB", "corr_range_BA"]:
+                    "corr_range_AB", "corr_range_BA", "cycle_err_AB", "cycle_err_BA"]:
             data[key] = rotate180(data[key])
         data["corr_AB"] = rotate180_corr(data["corr_AB"], model.H, model.W)
         data["corr_BA"] = rotate180_corr(data["corr_BA"], model.H, model.W)

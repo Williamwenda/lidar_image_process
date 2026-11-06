@@ -23,7 +23,7 @@ Differences to vtr:
   * The next prior's covariance is the marginal covariance of the last knot taken from the full
     problem (mathematically the same as vtr's marginalization, without its extra solver step).
   * The outputs are evaluated at the scan stamp, extrapolating if the stamp is slightly before
-    the end of the previous scan (vtr clamps the stamp instead).
+    the end of the previous scan.
   * No gyro cost terms.
 """
 import numpy as np
