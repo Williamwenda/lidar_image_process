@@ -1,0 +1,146 @@
+# Parameters of every script (loaded by config.py). Another file: python <script>.py my_config.yaml
+# One section per script; the top keys say which bag and where its results go.
+
+######## which bag ########
+route: utias_parking    # one of the routes below; results go to outputs/<route>/ (odometry/, pairs/)
+# A route is a bag path, or {bag: <path>, end_frame: <n>}: frames from end_frame on are not used for the
+# pairs and the map (null / missing = use all frames)
+routes:
+  # parking: from ~392 s the robot is inside the garage, and the glass front reflects its beams, leaving
+  # ghost points over the road outside (cut ~4 s before the doorway)
+  utias_parking: {bag: /home/wenda/data/lidar_intensity/asrl_data/ouster_data/rosbag2_2025_05_21-11_02_59, end_frame: 3880}
+  utias_dome: /home/wenda/data/lidar_intensity/asrl_data/ouster_data/rosbag2_2025_05_21-10_46_12
+  utias_woody: /home/wenda/data/lidar_intensity/asrl_data/ouster_data/rosbag2_2025_05_21-10_55_31
+  utias_grassy: /home/wenda/data/lidar_intensity/asrl_data/ouster_data/rosbag2_2025_05_21-10_50_27
+
+######## run_odometry.py ########
+# Angles in keys ending in _deg are given in degrees; config.py converts them to radians (and drops the _deg).
+run_odometry:
+  points_topic: /ouster/points
+  signal_topic: /ouster/signal_image
+  reflec_topic: /ouster/reflec_image
+  metadata_topic: /ouster/metadata
+  robot_frame: w200_0066_base_link
+  lidar_frame: w200_0066_os_lidar
+
+  # which part of the bag to process
+  start_sec: 0.0        # offset from the bag start [s]
+  duration_sec: null    # process at most this many seconds (null = until the end)
+  max_frames: null      # stop after this many scans (null = no limit)
+
+  # preprocessing (vtr ouster_warthog_default.yaml: preprocessing.conversion / filtering)
+  body_filter_radius: 0.8
+  body_filter_z_min: -0.2
+  body_filter_z_max: 0.35
+  crop_range: 40.0
+  frame_voxel_size: 0.3
+
+  # sliding map (odometry.mapping)
+  map_voxel_size: 0.3
+  point_life_time: 20
+
+  # odometry (odometry.icp)
+  use_trajectory_estimation: true     # continuous-time motion compensation (false in the vtr config)
+  traj_num_extra_states: 0
+  traj_qc_diag: [1.0, 0.1, 0.1, 0.1, 0.1, 1.0]
+  num_time_bins: 64                   # points in a bin share one interpolated pose
+  first_num_steps: 2
+  initial_max_iter: 4
+  initial_max_pairing_dist: 1.5
+  initial_max_planar_dist: 1.0
+  refined_max_iter: 50
+  refined_max_pairing_dist: 1.0
+  refined_max_planar_dist: 0.3
+  averaging_num_steps: 2
+  trans_diff_thresh: 0.01             # [m]
+  rot_diff_thresh_deg: 0.1            # [deg]
+  max_iterations: 1                   # Gauss-Newton iterations per ICP step
+  min_matched_ratio: 0.4
+  verbose: false
+  # covariance of the prior on the first scan: pose (6) then velocity (6). vtr uses 1e-5 for all
+  # (robot at rest); the loose velocity part also allows starting while the robot is moving.
+  init_prior_cov_diag: [1.0e-5, 1.0e-5, 1.0e-5, 1.0e-5, 1.0e-5, 1.0e-5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+
+######## make_pairs.py (also used by visualize_pairs.py and visualize_odometry.py for the matching) ########
+make_pairs:
+  # which pairs (see the top of make_pairs.py); frames = indices into the sorted list of saved frames
+  first_frame: 10                   # skip the first frames while the odometry velocity settles
+  max_pairs: null                   # stop after this many pairs (null = no limit)
+  keyframe_spacing: 0.5             # [m] travelled between keyframes
+  dist_bins: [1.0, 3.0, 6.0, 10.0, 15.0]   # [m] edges of the horizontal distance bins between A and B
+  pairs_per_bin: 1                  # partners each keyframe picks in every bin
+  min_overlap: 0.10                 # skip a candidate if B sees less of A (predict_overlap) before ICP
+  overlap_range_tol: 0.5            # [m] range agreement in predict_overlap (loose: the odometry drifts)
+  seed: 0                           # random choice of the partners
+
+  # ICP refinement: list of [voxel [m], max correspondence dist [m], iterations], coarse -> fine;
+  # the coarse first scale lets ICP converge from an odometry guess that drifted by ~1-2 m (revisits)
+  icp_scales: [[1.0, 2.0, 30], [0.5, 1.0, 30], [0.25, 0.5, 30], [0.1, 0.2, 50]]
+  icp_min_range: 1.5
+  icp_max_range: 80.0
+  min_fitness: 0.2                 # fail if the ICP fitness is lower (almost no overlap). Pairs 15-20 m
+                                   # apart are fine at ~0.3
+  max_trans_diff_to_odom: 2.0      # fail if ICP moved further than this from the odometry guess [m]:
+  max_rot_diff_to_odom_deg: 10.0   # ... or rotated more [deg]. Only a bound for gross failures: the odometry
+                                   # drifts 0.1-0.7 m / < 1 deg at revisits; icp_restarts is the main guard
+                                   # (stays in degrees: make_pairs.py reads it in degrees)
+  icp_restarts: [[0.5, 0.5, 3.0], [-0.5, -0.5, -3.0]]   # ICP again from the odometry guess shifted
+                                   # by [dx [m], dy [m], yaw [deg]]; [] disables
+  max_restart_diff: [0.03, 0.2]    # fail if a restart ends further than [m, deg] from the result
+  min_matches: 2000                # fail if fewer pixels of A get a correspondence
+
+  # correspondence validity
+  corr_min_range: 1.0   # no correspondences for closer points (robot body; ambiguous projection) [m]
+  re_mdist_iters: 5     # fixed-point iterations for the column of the re-distorted point
+  seam_margin: 50       # points projecting this close to the first / last measurement column are
+                        # also iterated from the other end of the scan [columns]
+  range_abs_tol: 0.10   # [m]
+  range_rel_tol: 0.02   # fraction of range
+  cycle_tol: 2.0        # max A -> B -> A error [px] of a saved correspondence, < 0 disables (the error is
+                        # saved: 1 px keeps ~half of the 6-15 m pairs' correspondences, so choose when loading)
+
+  # output
+  rotate180: true       # rotate images + correspondences (upside-down mount on the Warthog)
+
+######## visualize_odometry.py ########
+visualize_odometry:
+  show: true               # open interactive windows (false: only save the files)
+  min_range: 3.0           # ignore closer points [m]: the robot's own body, and the nearby ground whose
+                           # reflectivity reads ~3x too bright (leaves bright arcs along the path in the map)
+
+  # (2) map
+  map_every: 5             # use every N-th frame
+  map_voxel: 0.1           # voxel size of the map [m]
+  map_max_range: 40.0      # ignore points further from the sensor [m]
+  map_color: signal        # "signal" (intensity image), "reflec" (reflectivity image) or "height"
+  map_cmap: turbo          # matplotlib colour map, e.g. "turbo", "gray", "viridis"
+
+  # (3) two frames: indices into the sorted list of frames
+  frame_a: 0
+  frame_b: 100
+  refine_with_icp: false   # refine the odometry alignment with ICP (as make_pairs.py does)
+  pair_max_range: 40.0
+
+######## visualize_pairs.py ########
+visualize_pairs:
+  frame_a: 530             # frame indices (rows of trajectory.csv); any two frames
+  frame_b: 550
+  plot_2d: true            # correspondence inspector
+  plot_3d: false           # Open3D window (blocks until closed, then the inspector opens)
+  # matching parameters (ICP, thresholds, ...) are taken from the make_pairs section
+
+  # inspector
+  image: signal            # "signal" or "reflec"
+  pixels_a: []             # [row, col] pixels of A to draw at the start, in the displayed (upright)
+                           # image, e.g. [[64, 200], [90, 800]]
+  num_random: 5            # also draw this many random matched pixels of A
+  patch_rows: 8            # patch half-size [px]: rows ...
+  patch_cols: 24           # ... and columns
+  fig_size: [18, 10]
+
+  # 3-D view
+  align_b: true                 # true: B moved into A's frame with T_AB; false: B in its own frame
+  b_offset: [0.0, 0.0, 15.0]    # display shift of cloud B [m]; [0, 0, 0] with align_b overlays the two clouds
+  max_range_3d: 30.0            # show points up to this range [m]
+  matched_gray: 0.25            # gray level of points with a correspondence (0 = black, 1 = white)
+  unmatched_gray: 0.8           # gray level of points without one

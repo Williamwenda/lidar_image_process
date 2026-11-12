@@ -32,7 +32,7 @@ For a pair (A, B):
      error is saved (cycle_err_AB / _BA), so a stricter tolerance can be chosen when loading: it grows
      with the scale change (a surface seen from farther in B is sampled more coarsely there).
 
-Reads outputs/<FOLDER_NAME>/odometry and writes to <out_dir> = outputs/<FOLDER_NAME>/pairs (config.py).
+Reads outputs/<route>/odometry and writes to <out_dir> = outputs/<route>/pairs (route set in config.yaml).
 
 Saved per pair (<out_dir>/<frame A>_<frame B>.npz, H x W = 128 x 1024):
     signal_A, signal_B, reflec_A, reflec_B : (H, W) uint16 raw images
@@ -49,7 +49,7 @@ Columns are periodic: col is in [0, W), and col in (W-1, W) lies between the las
 <out_dir>/index.csv lists every pair tried (also the failed ones, with the reason): positions,
 distance, rotation, predicted overlap, ICP numbers, correspondences.
 
-Run:  python make_pairs.py      (edit the parameters below)
+Run:  python make_pairs.py [config.yaml]      (parameters: the make_pairs section of config.yaml)
 """
 import csv
 import json
@@ -64,55 +64,21 @@ import config
 from core.motion_distortion import re_mdist
 from core.ouster_model import OusterModel
 
-######## Parameters (edit by hand) ########
+######## Parameters: the make_pairs section of config.yaml (loaded by config.py) ########
 cfg = SimpleNamespace(
-    odometry_dir=config.ODOMETRY_DIR,   # folder set in config.py
-    out_dir=config.PAIRS_DIR,
-
-    # which pairs (see the top of this file); frames = indices into the sorted list of saved frames
-    first_frame=10,                   # skip the first frames while the odometry velocity settles
-    max_pairs=None,                   # stop after this many pairs (None = no limit)
-    keyframe_spacing=0.5,             # [m] travelled between keyframes
-    dist_bins=(1.0, 3.0, 6.0, 10.0, 15.0),   # [m] edges of the horizontal distance bins between A and B
-    pairs_per_bin=1,                  # partners each keyframe picks in every bin
-    min_overlap=0.10,                 # skip a candidate if B sees less of A (predict_overlap) before ICP
-    overlap_range_tol=0.5,            # [m] range agreement in predict_overlap (loose: the odometry drifts)
-    seed=0,                           # random choice of the partners
-
-    # ICP refinement: list of (voxel [m], max correspondence dist [m], iterations), coarse -> fine;
-    # the coarse first scale lets ICP converge from an odometry guess that drifted by ~1-2 m (revisits)
-    icp_scales=[(1.0, 2.0, 30), (0.5, 1.0, 30), (0.25, 0.5, 30), (0.1, 0.2, 50)],
-    icp_min_range=1.5,
-    icp_max_range=80.0,
-    min_fitness=0.2,                 # fail if the ICP fitness is lower (almost no overlap). Pairs 15-20 m
-                                     # apart are fine at ~0.3
-    max_trans_diff_to_odom=2.0,      # fail if ICP moved further than this from the odometry guess [m]:
-    max_rot_diff_to_odom_deg=10.0,   # ... or rotated more [deg]. Only a bound for gross failures: the odometry
-                                     # drifts 0.1-0.7 m / < 1 deg at revisits; icp_restarts is the main guard
-    icp_restarts=((0.5, 0.5, 3.0), (-0.5, -0.5, -3.0)),   # ICP again from the odometry guess shifted
-                                     # by (dx [m], dy [m], yaw [deg]); () disables
-    max_restart_diff=(0.03, 0.2),    # fail if a restart ends further than (m, deg) from the result
-    min_matches=2000,                # fail if fewer pixels of A get a correspondence
-
-    # correspondence validity
-    corr_min_range=1.0,   # no correspondences for closer points (robot body; ambiguous projection) [m]
-    re_mdist_iters=5,     # fixed-point iterations for the column of the re-distorted point
-    seam_margin=50,       # points projecting this close to the first / last measurement column are
-                          # also iterated from the other end of the scan [columns]
-    range_abs_tol=0.10,   # [m]
-    range_rel_tol=0.02,   # fraction of range
-    cycle_tol=2.0,        # max A -> B -> A error [px] of a saved correspondence, < 0 disables (the error is
-                          # saved: 1 px keeps ~half of the 6-15 m pairs' correspondences, so choose when loading)
-
-    # output
-    rotate180=True,       # rotate images + correspondences (upside-down mount on the Warthog)
+    odometry_dir=config.ODOMETRY_DIR,   # outputs/<route>/odometry
+    out_dir=config.PAIRS_DIR,           # outputs/<route>/pairs
+    end_frame=config.END_FRAME,         # do not use frames from this one on (None = all), the route's in config.yaml
+    **vars(config.CFG.make_pairs),
 )
 
 
 # ---------------- loading ----------------
-def list_frames(odometry_dir):
-    """Saved frame files sorted by stamp; a frame's index in this list is its frame id."""
-    return sorted((Path(odometry_dir) / "frames").glob("*.npz"), key=lambda f: int(f.stem))
+def list_frames(odometry_dir, end_frame=None):
+    """Saved frame files sorted by stamp; a frame's index in this list is its frame id.
+    end_frame: keep only the frames before it (None = all); cutting the end keeps the frame ids."""
+    files = sorted((Path(odometry_dir) / "frames").glob("*.npz"), key=lambda f: int(f.stem))
+    return files[:end_frame]
 
 
 def load_model(odometry_dir):
@@ -504,7 +470,7 @@ def main(cfg):
         raise FileExistsError(f"{out_dir} already has pairs: delete them or change out_dir")
     out_dir.mkdir(parents=True, exist_ok=True)
     model = load_model(cfg.odometry_dir)
-    files = list_frames(cfg.odometry_dir)
+    files = list_frames(cfg.odometry_dir, cfg.end_frame)
     T_s_m, success = load_poses(files)
     positions = np.linalg.inv(T_s_m)[:, :3, 3]  # sensor positions in the map frame
     print(f"{len(files)} odometry frames in {cfg.odometry_dir}")

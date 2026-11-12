@@ -21,20 +21,23 @@ point really appears in the raw, motion-distorted image B.
 ```bash
 cd accelerated_features/lidar_intensity_data_process
 
-python3 run_odometry.py         # 1. odometry -> outputs/<FOLDER_NAME>/odometry/
-python3 make_pairs.py           # 2. image pairs -> outputs/<FOLDER_NAME>/pairs/
-python3 visualize_odometry.py   # trajectory, map, two aligned frames -> outputs/<FOLDER_NAME>/odometry/vis/
+python3 run_odometry.py         # 1. odometry -> outputs/<route>/odometry/
+python3 make_pairs.py           # 2. image pairs -> outputs/<route>/pairs/
+python3 visualize_odometry.py   # trajectory, map, two aligned frames -> outputs/<route>/odometry/vis/
 python3 visualize_pairs.py      # match any two frames (FRAME_A, FRAME_B), click pixels to inspect the matches
 python3 load_data.py            # print what is inside the saved files
 ```
 
-Every script has a **parameter block at the top**; there are no command-line arguments. For a first
-try, set `duration_sec=30` in `run_odometry.py`. The whole bag (~4,100 scans) takes ~2.4 h at
-~2.1 s per scan.
+**All parameters are in `config.yaml`**, one section per script (`run_odometry`, `make_pairs`,
+`visualize_odometry`, `visualize_pairs`); `config.py` loads it. Every script takes another YAML file as
+its only argument: `python3 make_pairs.py my_config.yaml`. For a first try, set `duration_sec: 30` in
+the `run_odometry` section. The whole bag (~4,100 scans) takes ~2.4 h at ~2.1 s per scan.
 
-**Which bag, which folder: `config.py`.** Set `BAG` and `FOLDER_NAME` there; results go to
-`outputs/<FOLDER_NAME>/` and every script reads that folder. `run_odometry.py` and `make_pairs.py`
-stop instead of overwriting results already in it.
+**Which bag, which folder: `route` in `config.yaml`.** `routes` maps each route name to its bag; results
+go to `outputs/<route>/` and every script reads that folder. `run_odometry.py` and `make_pairs.py`
+stop instead of overwriting results already in it. A route's `end_frame` drops the end of a sequence
+from the pairs and the map (parking: frames from 3880 on, where the robot sits inside the garage and
+the glass front leaves reflection ghosts over the road).
 
 ## Setup
 
@@ -43,13 +46,14 @@ stop instead of overwriting results already in it.
 - `pylgmath` and `pysteam` are git submodules in `deps/` and used from there. `core/deps_path.py` puts
   them on the Python path, so nothing has to be installed. Clone with
   `git clone --recurse-submodules <repo>`, or run `git submodule update --init` after a plain clone.
-- The bag path is set in `config.py` (`BAG`).
+- The bag paths are set in `config.yaml` (`routes`).
 
 ## Code structure
 
 | File | What it does |
 |---|---|
-| `config.py` | The bag (`BAG`) and the results folder (`FOLDER_NAME`), used by every script. |
+| `config.yaml` | Every parameter: which route (bag, results folder `outputs/<route>/`, last frames to drop `end_frame`) and one section per script. |
+| `config.py` | Loads `config.yaml` (`load_config`, or the YAML file given as the script's argument); also gives the paths of the selected route (`BAG`, `ODOMETRY_DIR`, `PAIRS_DIR`, `END_FRAME`). |
 | `run_odometry.py` | **Step 1 entry point.** Reads the bag, runs preprocessing → odometry → map update for every scan, saves the frames. |
 | `make_pairs.py` | **Step 2 entry point.** Matches frame pairs with different viewpoints, chosen from the odometry positions: keyframes every `keyframe_spacing`, `pairs_per_bin` partners per distance bin `dist_bins`, cheap overlap filter `min_overlap`; ICP from perturbed guesses must agree (`icp_restarts`). Correspondences are kept up to a round-trip error of `cycle_tol` (2 px), and the error is saved per pixel (`cycle_err_AB` / `_BA`) so a stricter tolerance can be chosen when loading. `match_frames` / `match_frame_ids` match two arbitrary frames: odometry pose chain as the initial guess, ICP refinement, correspondences, and a notice when the match fails. |
 | `visualize_odometry.py` | Trajectory plot, map rebuilt from the odometry, and two frames aligned by the odometry (Open3D windows + saved files). |
@@ -80,7 +84,7 @@ make_pairs.py
 
 ## Outputs
 
-### `outputs/<FOLDER_NAME>/odometry/` (from `run_odometry.py`)
+### `outputs/<route>/odometry/` (from `run_odometry.py`)
 
 - `frames/<frame_id>.npz`: one file per scan, named 000000, 000001, ... (the frame id = row in
   `trajectory.csv`; the scan stamp is stored inside as `stamp_ns`). H x W = 128 x 1024.
@@ -103,7 +107,7 @@ make_pairs.py
 - `vis/`: figures and `.ply` files from `visualize_odometry.py`, and `inspect_<A>_<B>.png` when the `s` key
   is pressed in `visualize_pairs.py`.
 
-### `outputs/<FOLDER_NAME>/pairs/` (from `make_pairs.py`)
+### `outputs/<route>/pairs/` (from `make_pairs.py`)
 
 - `<A>_<B>.npz` (frame ids = rows of `trajectory.csv`): `signal_A/B`, `reflec_A/B`, `range_A/B`, and:
   - `corr_AB` (H, W, 2): (row, col) in B for every pixel of A, NaN = no match. `corr_BA` is the reverse.

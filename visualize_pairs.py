@@ -23,7 +23,7 @@ Correspondence inspector (2-D):
   aligned to A with T_AB, or left in its own frame (ALIGN_B). Points with a correspondence are dark
   gray, points without one are light gray (Open3D window).
 
-Run:  python visualize_pairs.py      (edit the parameters below)
+Run:  python visualize_pairs.py [config.yaml]      (parameters: the visualize_pairs section of config.yaml)
 """
 import json
 import textwrap
@@ -37,30 +37,30 @@ from matplotlib.patches import ConnectionPatch
 import config
 import make_pairs
 
-######## Parameters (edit by hand) ########
-ODOMETRY_DIR = config.ODOMETRY_DIR   # folder set in config.py
+######## Parameters: the visualize_pairs section of config.yaml (loaded by config.py) ########
+_p = config.CFG.visualize_pairs
+ODOMETRY_DIR = config.ODOMETRY_DIR   # outputs/<route>/odometry
 OUT_DIR = config.ODOMETRY_DIR / "vis"   # where the s key saves the inspector figure
-FRAME_A = 530           # frame indices (rows of trajectory.csv); any two frames
-FRAME_B = 550
-PLOT_2D = True           # correspondence inspector
-PLOT_3D = False          # Open3D window (blocks until closed, then the inspector opens)
-# matching parameters (ICP, thresholds, ...) are taken from make_pairs.cfg
+FRAME_A = _p.frame_a
+FRAME_B = _p.frame_b
+PLOT_2D = _p.plot_2d
+PLOT_3D = _p.plot_3d
+# matching parameters (ICP, thresholds, ...) are taken from make_pairs.cfg (the make_pairs section)
 
 # inspector
-IMAGE = "signal"         # "signal" or "reflec"
-PIXELS_A = []            # (row, col) pixels of A to draw at the start, in the displayed (upright)
-                         # image, e.g. [(64, 200), (90, 800)]
-NUM_RANDOM = 5           # also draw this many random matched pixels of A
-PATCH_ROWS = 8           # patch half-size [px]: rows ...
-PATCH_COLS = 24          # ... and columns
-FIG_SIZE = (18, 10)
+IMAGE = _p.image
+PIXELS_A = _p.pixels_a
+NUM_RANDOM = _p.num_random
+PATCH_ROWS = _p.patch_rows
+PATCH_COLS = _p.patch_cols
+FIG_SIZE = tuple(_p.fig_size)
 
 # 3-D view
-ALIGN_B = True                # True: B moved into A's frame with T_AB; False: B in its own frame
-B_OFFSET = [0.0, 0.0, 15.0]   # display shift of cloud B [m]; [0, 0, 0] with ALIGN_B overlays the two clouds
-MAX_RANGE_3D = 30.0           # show points up to this range [m]
-MATCHED_GRAY = 0.25           # gray level of points with a correspondence (0 = black, 1 = white)
-UNMATCHED_GRAY = 0.8          # gray level of points without one
+ALIGN_B = _p.align_b
+B_OFFSET = _p.b_offset
+MAX_RANGE_3D = _p.max_range_3d
+MATCHED_GRAY = _p.matched_gray
+UNMATCHED_GRAY = _p.unmatched_gray
 
 
 # ---------------- 3-D view ----------------

@@ -2,8 +2,8 @@
 Step 1: run the lidar odometry over the bag and save every scan, motion-undistorted, to
     <out_dir>/frames/<frame_id>.npz      (frame_id = 000000, 000001, ... = row in trajectory.csv)
 
-<out_dir> = outputs/<FOLDER_NAME>/odometry (bag and FOLDER_NAME are set in config.py). The run stops
-if it already holds results: pick a new FOLDER_NAME (or delete the old results) so nothing is overwritten.
+<out_dir> = outputs/<route>/odometry (the route and its bag are set in config.yaml). The run stops
+if it already holds results: pick a new route name (or delete the old results) so nothing is overwritten.
 
 Saved per frame (H x W = 128 x 1024):
     frame_id       : int64, index of the frame (the first saved frame is 0)
@@ -29,7 +29,7 @@ initializes the map and is not saved; the velocity estimate needs a few scans to
 
 Shared files: <out_dir>/meta.json (Ouster metadata, T_s_r, parameters) and trajectory.csv.
 
-Run:  python run_odometry.py      (edit the parameters below)
+Run:  python run_odometry.py [config.yaml]      (parameters: the run_odometry section of config.yaml)
 """
 import json
 import time
@@ -48,61 +48,18 @@ from core.ouster_model import OusterModel
 from core.point_map import PointMap
 from core.preprocessing import preprocess
 
-######## Parameters (edit by hand) ########
+######## Parameters: the run_odometry section of config.yaml (loaded by config.py) ########
 cfg = SimpleNamespace(
-    bag=config.BAG,                 # set in config.py
-    out_dir=config.ODOMETRY_DIR,    # outputs/<FOLDER_NAME>/odometry, set in config.py
-    points_topic="/ouster/points",
-    signal_topic="/ouster/signal_image",
-    reflec_topic="/ouster/reflec_image",
-    metadata_topic="/ouster/metadata",
-    robot_frame="w200_0066_base_link",
-    lidar_frame="w200_0066_os_lidar",
-
-    # which part of the bag to process
-    start_sec=0.0,        # offset from the bag start [s]
-    duration_sec=None,    # process at most this many seconds (None = until the end)
-    max_frames=None,      # stop after this many scans (None = no limit)
-
-    # preprocessing (vtr ouster_warthog_default.yaml: preprocessing.conversion / filtering)
-    body_filter_radius=0.8,
-    body_filter_z_min=-0.2,
-    body_filter_z_max=0.35,
-    crop_range=40.0,
-    frame_voxel_size=0.3,
-
-    # sliding map (odometry.mapping)
-    map_voxel_size=0.3,
-    point_life_time=20,
-
-    # odometry (odometry.icp)
-    use_trajectory_estimation=True,     # continuous-time motion compensation (false in the vtr config)
-    traj_num_extra_states=0,
-    traj_qc_diag=[1.0, 0.1, 0.1, 0.1, 0.1, 1.0],
-    num_time_bins=64,                   # points in a bin share one interpolated pose
-    first_num_steps=2,
-    initial_max_iter=4,
-    initial_max_pairing_dist=1.5,
-    initial_max_planar_dist=1.0,
-    refined_max_iter=50,
-    refined_max_pairing_dist=1.0,
-    refined_max_planar_dist=0.3,
-    averaging_num_steps=2,
-    trans_diff_thresh=0.01,              # [m]
-    rot_diff_thresh=0.1 * np.pi / 180,   # [rad]
-    max_iterations=1,                    # Gauss-Newton iterations per ICP step
-    min_matched_ratio=0.4,
-    verbose=False,
-    # covariance of the prior on the first scan: pose (6) then velocity (6). vtr uses 1e-5 for all
-    # (robot at rest); the loose velocity part also allows starting while the robot is moving.
-    init_prior_cov_diag=[1e-5] * 6 + [1.0] * 6,
+    bag=config.BAG,                 # the route's bag, set in config.yaml
+    out_dir=config.ODOMETRY_DIR,    # outputs/<route>/odometry
+    **vars(config.CFG.run_odometry),
 )
 
 
 def main(cfg):
     out_dir = Path(cfg.out_dir)
     if out_dir.exists() and any(out_dir.iterdir()):
-        raise FileExistsError(f"{out_dir} already has results: choose another FOLDER_NAME in config.py or delete it")
+        raise FileExistsError(f"{out_dir} already has results: choose another route name in config.yaml or delete it")
     frames_dir = out_dir / "frames"
     frames_dir.mkdir(parents=True)
     print(f"writing results to {out_dir}")

@@ -8,7 +8,7 @@ The map frame m is the robot frame at the end of the first processed scan. A fra
 points (sensor frame at its stamp) go into the map frame with p_m = inv(T_s_m) @ p_s, and frame B
 goes into frame A with p_A = T_AB @ p_B, T_AB = T_s_m(A) @ inv(T_s_m(B)).
 
-Run:  python visualize_odometry.py      (edit the parameters below)
+Run:  python visualize_odometry.py [config.yaml]      (parameters: the visualize_odometry section of config.yaml)
 """
 from pathlib import Path
 
@@ -20,29 +20,30 @@ import config
 from make_pairs import icp_points, load_frame, pose_diff, run_icp
 from make_pairs import cfg as pairs_cfg
 
-######## Parameters (edit by hand) ########
-ODOMETRY_DIR = config.ODOMETRY_DIR   # folder set in config.py
+######## Parameters: the visualize_odometry section of config.yaml (loaded by config.py) ########
+_p = config.CFG.visualize_odometry
+ODOMETRY_DIR = config.ODOMETRY_DIR   # outputs/<route>/odometry
+END_FRAME = config.END_FRAME         # do not use frames from this one on (None = all), the route's in config.yaml
 OUT_DIR = ODOMETRY_DIR / "vis"
-SHOW = True              # open interactive windows (False: only save the files)
-MIN_RANGE = 3.0          # ignore closer points [m]: the robot's own body, and the nearby ground whose
-                         # reflectivity reads ~3x too bright (leaves bright arcs along the path in the map)
+SHOW = _p.show
+MIN_RANGE = _p.min_range
 
 # (2) map
-MAP_EVERY = 5            # use every N-th frame
-MAP_VOXEL = 0.1          # voxel size of the map [m]
-MAP_MAX_RANGE = 40.0     # ignore points further from the sensor [m]
-MAP_COLOR = "signal"     # "signal" (intensity image), "reflec" (reflectivity image) or "height"
-MAP_CMAP = "turbo"       # matplotlib colour map, e.g. "turbo", "gray", "viridis"
+MAP_EVERY = _p.map_every
+MAP_VOXEL = _p.map_voxel
+MAP_MAX_RANGE = _p.map_max_range
+MAP_COLOR = _p.map_color
+MAP_CMAP = _p.map_cmap
 
 # (3) two frames: indices into the sorted list of frames
-FRAME_A = 0
-FRAME_B = 100
-REFINE_WITH_ICP = False  # refine the odometry alignment with ICP (as make_pairs.py does)
-PAIR_MAX_RANGE = 40.0
+FRAME_A = _p.frame_a
+FRAME_B = _p.frame_b
+REFINE_WITH_ICP = _p.refine_with_icp
+PAIR_MAX_RANGE = _p.pair_max_range
 
 
 def frame_files(odometry_dir):
-    return sorted((Path(odometry_dir) / "frames").glob("*.npz"), key=lambda f: int(f.stem))
+    return sorted((Path(odometry_dir) / "frames").glob("*.npz"), key=lambda f: int(f.stem))[:END_FRAME]
 
 
 def transform(T, xyz):
@@ -59,7 +60,7 @@ def frame_points(frame, max_range, image="signal"):
 
 # ---------------- (1) trajectory ----------------
 def plot_trajectory(odometry_dir, out_dir):
-    rows = np.loadtxt(Path(odometry_dir) / "trajectory.csv", delimiter=",", ndmin=2)
+    rows = np.loadtxt(Path(odometry_dir) / "trajectory.csv", delimiter=",", ndmin=2)[:END_FRAME]
     t = (rows[:, 0] - rows[0, 0]) * 1e-9
     xyz = rows[:, 3:6]
     success = rows[:, 1] > 0
