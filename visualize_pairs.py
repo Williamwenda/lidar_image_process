@@ -1,24 +1,33 @@
 """
-Match two arbitrary odometry frames (make_pairs.match_frames) and inspect the correspondences.
-Frames are given by their index in the sorted list of saved frames (= row in trajectory.csv), so
-frames far apart or seen from very different headings can be matched; if the two frames are too
-far apart, the match fails with a notice.
+Inspect the correspondences of a pair of the training data: an ICP pair (outputs/<route>/pairs, make_pairs.py) or a
+synthetic pair (outputs/synth_<bag>/pairs, lidar_image_study/synth_pairs).
+
+Which pair (the visualize_pairs section of config.yaml): pair = <folder in outputs/>/<pair>, <pair> a pair file name
+(<frame A>_<frame B>) or its index in the folder (0, 1, ...). By default the pair file is shown as saved: its images
+(IMAGE, e.g. signal_fpn, as trained on, with the augmentation of the train pairs) and correspondences; its warp /
+augmentation (index.csv, augment.csv) is in the title. rematch (ICP routes only): the two frames of the pair are
+matched again (make_pairs.match_frames, frames = rows of the route's trajectory.csv), which adds the 3-D distance of
+a match, the reason why a pixel has no correspondence, and the 3-D view (plot_3d); a processed IMAGE is then made
+from the raw scans in the bag (clean, without the augmentation).
 
 Correspondence inspector (2-D):
   Image A on top, image B below, shown upright (rotated 180 deg as in the saved pairs if
   make_pairs.cfg.rotate180). Pixels without a correspondence are tinted blue.
+  IMAGE: "signal" / "reflec" = the stored images (the cloud's raw fields; contrast-stretched for display; ICP pairs
+  only), or a processed
+  training image such as "signal_fpn", shown as the network gets it (no stretch).
   * Click a pixel in A (or in B): a line is drawn to its sub-pixel match in the other image, and the
     panels below show the local patches around both points (+ = clicked pixel, x = sub-pixel match)
     and the numbers of the match: sub-pixel coordinates, flow, ranges, forward-backward (cycle)
-    error, and the 3-D distance to the point measured by the other scan at the matched pixel.
-  * For a pixel without a correspondence, the matching is recomputed for that pixel to tell why
-    (too close, seam gap, outside the FOV, no return, occluded / range check, cycle check); where
+    error, and (rematch) the 3-D distance to the point measured by the other scan at the matched pixel.
+  * rematch: for a pixel without a correspondence, the matching is recomputed for that pixel to tell
+    why (too close, seam gap, outside the FOV, no return, occluded / range check, cycle check); where
     the point was predicted to land, it is drawn as a red o with a dashed line.
-  * Keys: c = clear the lines, s = save the figure to <OUT_DIR>/inspect_<A>_<B>.png (nothing is
-    saved otherwise).
+  * Keys: c = clear the lines, s = save the figure to outputs/<folder>/vis/inspect_<A>_<B>.png
+    (nothing is saved otherwise).
   * Matches listed in PIXELS_A (and NUM_RANDOM random ones) are drawn at the start and printed.
 
-3-D view (PLOT_3D):
+3-D view (plot_3d, rematch only):
   The two point clouds, z up, with B shifted by B_OFFSET so the two sit side by side. B is either
   aligned to A with T_AB, or left in its own frame (ALIGN_B). Points with a correspondence are dark
   gray, points without one are light gray (Open3D window).
@@ -39,33 +48,29 @@ import make_pairs
 
 ######## Parameters: the visualize_pairs section of config.yaml (loaded by config.py) ########
 _p = config.CFG.visualize_pairs
-ODOMETRY_DIR = config.ODOMETRY_DIR   # outputs/<route>/odometry
-OUT_DIR = config.ODOMETRY_DIR / "vis"   # where the s key saves the inspector figure
-FRAME_A = _p.frame_a
-FRAME_B = _p.frame_b
-PLOT_2D = _p.plot_2d
-PLOT_3D = _p.plot_3d
-# matching parameters (ICP, thresholds, ...) are taken from make_pairs.cfg (the make_pairs section)
+PAIR = str(_p.pair)                                  # <folder in outputs/>/<pair file name or index>
+IMAGE = _p.image                                     # "signal_fpn", or the stored "signal" / "reflec" (ICP pairs)
+REMATCH = bool(getattr(_p, "rematch", False))        # ICP routes: match the two frames again (make_pairs.cfg)
+PLOT_3D = bool(getattr(_p, "plot_3d", False))        # with rematch: the Open3D view (blocks until closed)
+NUM_RANDOM = int(getattr(_p, "num_random", 5))       # random matches of A drawn at the start
+PIXELS_A = list(getattr(_p, "pixels_a", []) or [])   # [row, col] of A (displayed, upright) drawn at the start
 
-# inspector
-IMAGE = _p.image
-PIXELS_A = _p.pixels_a
-NUM_RANDOM = _p.num_random
-PATCH_ROWS = _p.patch_rows
-PATCH_COLS = _p.patch_cols
-FIG_SIZE = tuple(_p.fig_size)
-
-# 3-D view
-ALIGN_B = _p.align_b
-B_OFFSET = _p.b_offset
-MAX_RANGE_3D = _p.max_range_3d
-MATCHED_GRAY = _p.matched_gray
-UNMATCHED_GRAY = _p.unmatched_gray
+######## Display (fixed) ########
+OUTPUTS_ROOT = config.HERE / "outputs"
+SYNTH_PAIRS_DIR = (config.HERE.parent / "lidar_image_study" / "synth_pairs").resolve()   # makes "signal_fpn" (rematch)
+TOPICS = ("signal", "reflec")   # the stored images; any other IMAGE is a processed image of synth_pairs
+PATCH_ROWS, PATCH_COLS = 8, 24  # patch half-size [px]
+FIG_SIZE = (18, 10)
+ALIGN_B = True                  # 3-D: B moved into A's frame with T_AB (False: B in its own frame)
+B_OFFSET = [0.0, 0.0, 15.0]     # 3-D: display shift of cloud B [m]
+MAX_RANGE_3D = 30.0             # 3-D: points up to this range [m]
+MATCHED_GRAY, UNMATCHED_GRAY = 0.25, 0.8   # 3-D: gray of the points with / without a correspondence
+###########################################
 
 
 # ---------------- 3-D view ----------------
-def plot_3d(fa, fb, pair, name):
-    meta = json.loads((Path(ODOMETRY_DIR) / "meta.json").read_text())
+def plot_3d(fa, fb, pair, name, odometry_dir):
+    meta = json.loads((Path(odometry_dir) / "meta.json").read_text())
     T_r_s = np.linalg.inv(np.array(meta["T_s_r"]))  # sensor -> robot frame (z up)
 
     # both clouds in a robot frame: A in its own, B in A's (ALIGN_B) or in its own; B then shifted
@@ -91,7 +96,9 @@ def plot_3d(fa, fb, pair, name):
 
 # ---------------- correspondence inspector ----------------
 def to_gray(img16):
-    """uint16 image -> float in [0, 1], contrast-stretched."""
+    """uint16 image -> float in [0, 1], contrast-stretched (a topic); a processed image as it is (x / 65535)."""
+    if IMAGE not in TOPICS:
+        return img16.astype(np.float64) / 65535.0
     img = img16.astype(np.float64)
     lo, hi = np.percentile(img, [1, 99])
     return np.clip((img - lo) / max(hi - lo, 1), 0, 1)
@@ -146,6 +153,9 @@ def explain(view, model, src, row, col, H, W):
     r_raw, c_raw = flip(row, col, H, W)
     reason, pred = make_pairs.explain_no_match(s["frame"], d["frame"], s["T_other_s"], r_raw, c_raw,
                                                model, make_pairs.cfg, names=(src, dst))
+    if s["frame"] is None:   # a saved pair: no odometry frames to recompute the match with
+        return ["", f"NO CORRESPONDENCE in {dst} (saved pair: the reason is not recomputed; synthetic pairs: no",
+                "  return there, the robot body, outside the warped image or a dropout)"], None
     lines = ["", f"NO CORRESPONDENCE in {dst}. Reason:"] + textwrap.wrap(reason, 64, initial_indent="  ",
                                                                          subsequent_indent="  ")
     if pred is None:
@@ -177,18 +187,22 @@ def describe_match(view, model, src, row, col, H, W):
     r_back, c_back = d["corr"][r_n, c_n]
     cycle = np.hypot(r_back - row, wrap_col(c_back - col, W)) if np.isfinite(r_back) else np.nan
     # 3-D: this point moved into the other scan vs the point the other scan measured at that pixel
-    T = s["T_other_s"]
-    q = T[:3, :3] @ s["xyz"][row, col] + T[:3, 3]
-    dist_3d = np.linalg.norm(q - d["xyz"][r_n, c_n]) if d["range"][r_n, c_n] > 0 else np.nan
+    if s["xyz"] is not None:
+        T = s["T_other_s"]
+        q = T[:3, :3] @ s["xyz"][row, col] + T[:3, 3]
+        dist_3d = np.linalg.norm(q - d["xyz"][r_n, c_n]) if d["range"][r_n, c_n] > 0 else np.nan
+    else:
+        dist_3d = np.nan
     lines += [
         f"match in {dst}   (row, col) = ({r_m:.2f}, {c_m:.2f})",
         f"flow          (d_row, d_col) = ({d_row:+.2f}, {d_col:+.2f}),  |flow| = {np.hypot(d_row, d_col):.2f} px",
         f"range in {dst}   predicted {s['corr_range'][row, col]:.2f} m,  measured {d['range'][r_n, c_n]:.2f} m "
         f"at ({r_n}, {c_n})",
         f"cycle error   {src} -> {dst} -> {src}: {cycle:.2f} px",
-        f"3-D distance  to {dst}'s point at ({r_n}, {c_n}): {100 * dist_3d:.1f} cm",
-        "              (includes up to one pixel of spacing)",
     ]
+    if s["xyz"] is not None:
+        lines += [f"3-D distance  to {dst}'s point at ({r_n}, {c_n}): {100 * dist_3d:.1f} cm",
+                  "              (includes up to one pixel of spacing)"]
     return (r_m, c_m), None, "\n".join(lines)
 
 
@@ -313,11 +327,8 @@ class Inspector:
         print(f"inspector figure -> {self.out_path}")
 
 
-def plot_2d(fa, fb, pair, model, name, message):
-    view, H, W = build_view(fa, fb, pair)
-    title = f"frames {FRAME_A} (A) and {FRAME_B} (B): {message}"
-    inspector = Inspector(view, model, H, W, title, Path(OUT_DIR) / f"inspect_{name}.png")
-
+def start_inspector(view, model, H, W, title, out_path):
+    inspector = Inspector(view, model, H, W, title, out_path)
     pixels = [(int(r), int(c)) for r, c in PIXELS_A]
     if NUM_RANDOM > 0:
         rows, cols = np.nonzero(np.isfinite(view["A"]["corr"][..., 0]))
@@ -328,25 +339,132 @@ def plot_2d(fa, fb, pair, model, name, message):
     return inspector
 
 
-def main():
-    files = make_pairs.list_frames(ODOMETRY_DIR)
-    model = make_pairs.load_model(ODOMETRY_DIR)
-    fa = make_pairs.load_frame(files[FRAME_A])
-    fb = make_pairs.load_frame(files[FRAME_B])
+def processed_images(fa, fb, key, route):
+    """The processed image `key` (e.g. signal_fpn) of both frames -> (img_A, img_B) uint16 (uint8 x 257) in the raw
+    scan orientation, like the topics of the pair: the raw scans are read from the route's bag by their stamps and
+    processed by lidar_image_study/synth_pairs (upright, as for training), then turned back to the raw layout."""
+    import sys
+    sys.path.insert(0, str(SYNTH_PAIRS_DIR))
+    import settings as sp_settings   # synth_pairs/settings.py
+    from add_images import scans_by_stamp, session_of
+    from bag_io import upright
+    from processing import image_specs, load_calibration, process
+    cfg = sp_settings.load(SYNTH_PAIRS_DIR / "config.yaml")
+    spec = next((s for s in image_specs(cfg["processing"]) if s[0] == key), None)
+    if spec is None:
+        raise ValueError(f"image '{key}' is not 'signal', 'reflec' or one of processing.images of "
+                         f"{SYNTH_PAIRS_DIR / 'config.yaml'}: {[s[0] for s in image_specs(cfg['processing'])]}")
+    session, bag = session_of(cfg, route)
+    pattern, gains = load_calibration(sp_settings.calibration_file(cfg, session))
+    scans = dict(scans_by_stamp(bag["path"], [fa["stamp_ns"], fb["stamp_ns"]]))
+    out = []
+    for frame in (fa, fb):
+        scan = scans[int(frame["stamp_ns"])]
+        if not np.allclose(scan["range"], frame["range"], atol=2e-3):
+            raise RuntimeError(f"the bag's scan at stamp {frame['stamp_ns']} is not the frame's scan")
+        img = process(upright(scan), spec, pattern, gains)       # upright, as for training
+        out.append(make_pairs.rotate180(img).astype(np.uint16) * 257)   # back to the raw layout of the pair
+    print(f"{key}: made from the bag {bag['path']} with the calibration of session {session}")
+    return out
 
+
+def resolve_pair():
+    """PAIR -> (folder, pair file): <folder>/<A>_<B>, or <folder>/<index> (default 0) in the sorted pair files."""
+    folder, _, which = PAIR.strip("/").partition("/")
+    pairs_dir = OUTPUTS_ROOT / folder / "pairs"
+    if which == "" or which.isdigit():
+        files = sorted(f for f in pairs_dir.glob("*.npz") if not f.name.endswith(".tmp.npz"))
+        if not files:
+            raise FileNotFoundError(f"visualize_pairs.pair = '{PAIR}': no pairs in {pairs_dir}")
+        return folder, files[min(int(which or 0), len(files) - 1)]
+    path = pairs_dir / f"{which}.npz"
+    if not path.exists() and not REMATCH:   # rematch: any two frames <A>_<B> of the route, saved as a pair or not
+        raise FileNotFoundError(f"visualize_pairs.pair = '{PAIR}': no {path} (rematch: true matches any two frames)")
+    return folder, path
+
+
+def pair_info(path):
+    """The pair's line of index.csv (and of augment.csv) -> a short text for the title."""
+    import csv
+    a, b = (int(x) for x in path.stem.split("_"))
+    parts = []
+    index = path.parent / "index.csv"
+    if index.exists():
+        for r in csv.DictReader(open(index)):
+            if r.get("frame_A") and int(r["frame_A"]) == a and r.get("frame_B") and int(r["frame_B"]) == b:
+                if r.get("yaw_deg"):    # synthetic
+                    parts.append(f"synthetic, {r['split']}: yaw {float(r['yaw_deg']):.0f} deg, zoom "
+                                 f"{float(r['zoom']):.2f} towards {float(r['zoom_azimuth_deg']):.0f} deg, tilt "
+                                 f"{float(r['tilt_deg']):+.1f} deg about {float(r['tilt_azimuth_deg']):.0f} deg")
+                    aug = [f"{k[4:]} {float(r[k]):.2f}" for k in ("aug_photons", "aug_beam_gain",
+                                                                   "aug_calibration_error", "aug_dropout_pixels") if r.get(k)]
+                    parts.append("augmentation: " + (", ".join(aug) if aug else "none"))
+                else:                   # ICP
+                    parts.append(f"ICP: {float(r['dist_m']):.1f} m, {float(r['rot_deg']):.0f} deg apart")
+                break
+    augment = path.parent / "augment.csv"
+    if augment.exists():
+        for r in csv.DictReader(open(augment)):
+            if r["pair"] == path.stem:
+                aug = [f"{k} {float(r[k]):.2f}" for k in ("photons", "beam_gain", "calibration_error", "dropout_pixels")
+                       if r.get(k)]
+                parts.append("augmentation of B: " + (", ".join(aug) if aug else "none"))
+    return "; ".join(parts)
+
+
+def show_saved(folder, path):
+    """The pair file as saved (its images and correspondences)."""
+    with np.load(path) as z:
+        pair = {k: z[k] for k in z.files}
+    images = sorted({k[:-2] for k in pair if k.endswith(("_A", "_B")) and pair[k].ndim == 2 and pair[k].dtype == np.uint16})
+    if f"{IMAGE}_A" not in pair:
+        raise KeyError(f"{folder}/{path.stem} has no image '{IMAGE}': it has {images}")
+    H, W = pair["corr_AB"].shape[:2]
+    view = {s: dict(gray=to_gray(pair[f"{IMAGE}_{s}"]), range=pair[f"range_{s}"], xyz=None,
+                    corr=pair[f"corr_{s}{o}"], corr_range=pair[f"corr_range_{s}{o}"], T_other_s=None, frame=None)
+            for s, o in (("A", "B"), ("B", "A"))}      # a saved pair is in its display layout already (upright)
+    info = pair_info(path)
+    print(f"{folder}/{path.stem} ({info}); images in the file: {images}")
+    if PLOT_3D:
+        print("plot_3d: only with rematch (a saved pair has no undistorted clouds)")
+    inspector = start_inspector(view, None, H, W, f"{folder}/{path.stem}: {info}",
+                                OUTPUTS_ROOT / folder / "vis" / f"inspect_{path.stem}.png")
+    plt.show()
+    del inspector
+
+
+def show_rematched(folder, path):
+    """The two frames of an ICP pair matched again (make_pairs.match_frames)."""
+    odometry_dir = OUTPUTS_ROOT / folder / "odometry"
+    if not (odometry_dir / "frames").is_dir():
+        raise ValueError(f"rematch: {folder} has no odometry frames (only the ICP routes have; synthetic pairs: "
+                         f"rematch: false)")
+    frame_a, frame_b = (int(x) for x in path.stem.split("_"))
+    files = make_pairs.list_frames(odometry_dir)
+    model = make_pairs.load_model(odometry_dir)
+    fa, fb = make_pairs.load_frame(files[frame_a]), make_pairs.load_frame(files[frame_b])
     pair, message = make_pairs.match_frames(fa, fb, model, make_pairs.cfg)
     dt = (fb["stamp_ns"] - fa["stamp_ns"]) * 1e-9
-    print(f"frames {FRAME_A} -> {FRAME_B} ({dt:.1f} s apart): {message}")
+    print(f"{folder}: frames {frame_a} -> {frame_b} ({dt:.1f} s apart): {message}")
     if pair is None:
         return
-
-    name = f"{FRAME_A}_{FRAME_B}"
+    if IMAGE not in TOPICS:
+        pair[f"{IMAGE}_A"], pair[f"{IMAGE}_B"] = processed_images(fa, fb, IMAGE, folder)
     if PLOT_3D:
-        plot_3d(fa, fb, pair, name)
-    if PLOT_2D:
-        inspector = plot_2d(fa, fb, pair, model, name, message)  # keep a reference: the callbacks live on it
-        plt.show()
-        del inspector
+        plot_3d(fa, fb, pair, path.stem, odometry_dir)
+    view, H, W = build_view(fa, fb, pair)
+    inspector = start_inspector(view, model, H, W, f"{folder}: frames {frame_a} (A) and {frame_b} (B), matched "
+                                f"again: {message}", OUTPUTS_ROOT / folder / "vis" / f"inspect_{path.stem}.png")
+    plt.show()
+    del inspector
+
+
+def main():
+    folder, path = resolve_pair()
+    if REMATCH:
+        show_rematched(folder, path)
+    else:
+        show_saved(folder, path)
 
 
 if __name__ == "__main__":

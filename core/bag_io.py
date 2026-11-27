@@ -14,10 +14,21 @@ def stamp_ns(msg):
     return msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
 
 
+# the cloud's fields of the two images (raw values, never the ouster-ros image topics)
+IMAGE_FIELDS = {"signal": ("intensity", "signal"), "reflec": ("reflectivity",)}
+
+
 def decode_cloud(msg, H, W):
-    """Organized PointCloud2 -> xyz (H, W, 3) float64 (NaN = no return) and t (H, W) [s since stamp]."""
+    """Organized PointCloud2 -> xyz (H, W, 3) float64 (NaN = no return), t (H, W) [s since stamp] and the raw image
+    fields {"signal": photons, "reflec": reflectivity 0-255} (H, W) float64."""
     fields = {f.name: f for f in msg.fields}
-    names = ["x", "y", "z", "t"]
+    image = {}
+    for key, names in IMAGE_FIELDS.items():
+        found = [n for n in names if n in fields]
+        if not found:
+            raise KeyError(f"the cloud has none of the fields {names} (it has {list(fields)})")
+        image[key] = found[0]
+    names = ["x", "y", "z", "t"] + list(image.values())
     dtype = np.dtype({
         "names": names,
         "formats": [PF_DTYPES[fields[n].datatype] for n in names],
@@ -29,14 +40,7 @@ def decode_cloud(msg, H, W):
     pts = pts.reshape(H, W)
     xyz = np.stack([pts["x"], pts["y"], pts["z"]], axis=-1).astype(np.float64)
     t = pts["t"].astype(np.float64) * 1e-9
-    return xyz, t
-
-
-def decode_mono16(msg):
-    assert msg.encoding in ("mono16", "16UC1"), msg.encoding
-    dtype = ">u2" if msg.is_bigendian else "<u2"
-    img = np.frombuffer(np.asarray(msg.data, dtype=np.uint8).tobytes(), dtype=dtype)
-    return img.reshape(msg.height, msg.step // 2)[:, : msg.width].astype(np.uint16)
+    return xyz, t, {key: pts[name].astype(np.float64) for key, name in image.items()}
 
 
 def read_metadata(reader, topic="/ouster/metadata"):
@@ -92,45 +96,30 @@ def compute_col_times(t, valid, model):
     return np.interp(cols, cols[has_return], col_times[has_return])
 
 
-def iter_scans(reader, model, points_topic, signal_topic, reflec_topic, start_ns=None, stop_ns=None):
-    """Yield one dict per scan that has a point cloud, a signal image and a reflectivity image with
-    the same header stamp:
+def iter_scans(reader, model, points_topic, start_ns=None, stop_ns=None):
+    """Yield one dict per point cloud (the images are the cloud's own raw fields, not the ouster-ros image topics):
         stamp_ns  : int, header stamp (start of the scan)
         xyz       : (H, W, 3) float64 raw (motion-distorted) points in os_lidar, NaN = no return
         valid     : (H, W) bool
         range     : (H, W) float32 range of the raw point [m], 0 = no return
         col_times : (W,) float64 firing time of each measurement column [s since stamp]
-        signal    : (H, W) uint16
-        reflec    : (H, W) uint16
+        signal    : (H, W) uint16 the raw signal (photons; clipped at 65535), 0 = no return
+        reflec    : (H, W) uint16 the raw reflectivity (0-255), 0 = no return
     """
-    topics = [points_topic, signal_topic, reflec_topic]
-    pending = {topic: {} for topic in topics}  # topic -> {stamp: msg}
-    conns = [c for c in reader.connections if c.topic in topics]
+    conns = [c for c in reader.connections if c.topic == points_topic]
     for conn, _, raw in reader.messages(connections=conns, start=start_ns, stop=stop_ns):
         msg = reader.deserialize(raw, conn.msgtype)
-        stamp = stamp_ns(msg)
-        pending[conn.topic][stamp] = msg
-        if not all(stamp in pending[topic] for topic in topics):
-            continue
-
-        cloud_msg = pending[points_topic].pop(stamp)
-        signal_msg = pending[signal_topic].pop(stamp)
-        reflec_msg = pending[reflec_topic].pop(stamp)
-        # messages arrive in time order: drop unmatched leftovers from older scans
-        for topic in topics:
-            for old in [s for s in pending[topic] if s < stamp]:
-                del pending[topic][old]
-
-        xyz, t = decode_cloud(cloud_msg, model.H, model.W)
+        xyz, t, fields = decode_cloud(msg, model.H, model.W)
         valid = np.isfinite(xyz).all(axis=-1)
         rng = np.zeros((model.H, model.W), dtype=np.float32)
         rng[valid] = np.linalg.norm(xyz[valid], axis=-1)
+        image = {k: np.where(valid, np.clip(np.rint(v), 0, 65535), 0).astype(np.uint16) for k, v in fields.items()}
         yield dict(
-            stamp_ns=stamp,
+            stamp_ns=stamp_ns(msg),
             xyz=xyz,
             valid=valid,
             range=rng,
             col_times=compute_col_times(t, valid, model),
-            signal=decode_mono16(signal_msg),
-            reflec=decode_mono16(reflec_msg),
+            signal=image["signal"],
+            reflec=image["reflec"],
         )

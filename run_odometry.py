@@ -91,8 +91,7 @@ def main(cfg):
         trajectory_rows = []
         run_start = time.time()
 
-        for k, scan in enumerate(iter_scans(reader, model, cfg.points_topic, cfg.signal_topic,
-                                            cfg.reflec_topic, start_ns, stop_ns)):
+        for k, scan in enumerate(iter_scans(reader, model, cfg.points_topic, start_ns, stop_ns)):
             stamp = scan["stamp_ns"]
             points, point_times_ns = preprocess(scan, model, cfg)
 
@@ -118,8 +117,9 @@ def main(cfg):
                 frames_dir / f"{frame_id:06d}.npz",
                 frame_id=np.int64(frame_id),
                 stamp_ns=np.int64(stamp),
-                signal=scan["signal"],
-                reflec=scan["reflec"],
+                signal=scan["signal"],          # the cloud's raw signal (photons)
+                reflec=scan["reflec"],          # the cloud's raw reflectivity (0-255)
+                image_source="cloud",           # not the ouster-ros image topics (earlier runs: "topic")
                 range=scan["range"],
                 xyz_undist=mdist_scan(scan, model, col_T_sc_s).astype(np.float32),
                 col_times=scan["col_times"],

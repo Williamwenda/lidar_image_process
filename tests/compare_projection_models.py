@@ -69,8 +69,7 @@ def main():
     with AnyReader([Path(BAG)], default_typestore=get_typestore(Stores.ROS2_JAZZY)) as reader:
         model = OusterModel(read_metadata(reader))
         start_ns = reader.start_time + int(START_SEC * 1e9)
-        scan = next(iter_scans(reader, model, "/ouster/points", "/ouster/signal_image",
-                               "/ouster/reflec_image", start_ns=start_ns))
+        scan = next(iter_scans(reader, model, "/ouster/points", start_ns=start_ns))
 
     rows, cols = np.nonzero(scan["valid"])
     p = scan["xyz"][rows, cols]

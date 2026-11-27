@@ -3,7 +3,7 @@ Ouster sensor model: image layout and projection of 3-D points to (sub-pixel) im
 
 Image layout (verified on our bag, OS 128 x 1024 @ 10 Hz):
   * /ouster/points is organized and destaggered: point (row i, col j) is pixel (i, j) of
-    /ouster/signal_image and /ouster/reflec_image.
+    the images made from the cloud's signal and reflectivity fields (core/bag_io.py).
   * The sensor fires one "measurement column" at a time. Pixel (i, j) of the destaggered image
     was measured in measurement column m = (j - pixel_shift_by_row[i]) mod W, so all pixels of a
     measurement column share one firing time, but an image column does not.

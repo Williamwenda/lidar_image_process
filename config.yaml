@@ -17,8 +17,7 @@ routes:
 # Angles in keys ending in _deg are given in degrees; config.py converts them to radians (and drops the _deg).
 run_odometry:
   points_topic: /ouster/points
-  signal_topic: /ouster/signal_image
-  reflec_topic: /ouster/reflec_image
+  # the signal and reflectivity images are the cloud's own raw fields (core/bag_io.py), no image topic
   metadata_topic: /ouster/metadata
   robot_frame: w200_0066_base_link
   lidar_frame: w200_0066_os_lidar
@@ -123,24 +122,12 @@ visualize_odometry:
 
 ######## visualize_pairs.py ########
 visualize_pairs:
-  frame_a: 530             # frame indices (rows of trajectory.csv); any two frames
-  frame_b: 550
-  plot_2d: true            # correspondence inspector
-  plot_3d: false           # Open3D window (blocks until closed, then the inspector opens)
-  # matching parameters (ICP, thresholds, ...) are taken from the make_pairs section
-
-  # inspector
-  image: signal            # "signal" or "reflec"
-  pixels_a: []             # [row, col] pixels of A to draw at the start, in the displayed (upright)
-                           # image, e.g. [[64, 200], [90, 800]]
-  num_random: 5            # also draw this many random matched pixels of A
-  patch_rows: 8            # patch half-size [px]: rows ...
-  patch_cols: 24           # ... and columns
-  fig_size: [18, 10]
-
-  # 3-D view
-  align_b: true                 # true: B moved into A's frame with T_AB; false: B in its own frame
-  b_offset: [0.0, 0.0, 15.0]    # display shift of cloud B [m]; [0, 0, 0] with align_b overlays the two clouds
-  max_range_3d: 30.0            # show points up to this range [m]
-  matched_gray: 0.25            # gray level of points with a correspondence (0 = black, 1 = white)
-  unmatched_gray: 0.8           # gray level of points without one
+  pair: utias_parking/10        # <folder in outputs/>/<pair>: the folder is an ICP route (utias_parking, ...) or synthetic
+                                # pairs (synth_utias_parking, ...: made by lidar_image_study/synth_pairs/make_pairs.py,
+                                # deleted 2026-11-22, regenerate them first); <pair> is a pair file name
+                                # (e.g. 000010_000038) or its index in the folder (0, 1, ...)
+  image: signal_fpn             # "signal_fpn" (the training image), or the topics "signal" / "reflec" (ICP pairs only)
+  rematch: false                # ICP routes only: match the two frames again (ICP) instead of showing the saved pair:
+                                # adds the 3-D distance, why a pixel has no match, and the 3-D view (plot_3d)
+  plot_3d: false                # with rematch: an Open3D window of both clouds (blocks until closed)
+  num_random: 5                 # draw this many random matches of A at the start

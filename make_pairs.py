@@ -35,7 +35,9 @@ For a pair (A, B):
 Reads outputs/<route>/odometry and writes to <out_dir> = outputs/<route>/pairs (route set in config.yaml).
 
 Saved per pair (<out_dir>/<frame A>_<frame B>.npz, H x W = 128 x 1024):
-    signal_A, signal_B, reflec_A, reflec_B : (H, W) uint16 raw images
+    signal_A, signal_B, reflec_A, reflec_B : (H, W) uint16 the cloud's raw fields (photons; reflectivity 0-255)
+    image_source               : "cloud" (frames of an earlier run_odometry.py: "topic", the auto-exposed ouster-ros
+                                 image topics)
     range_A, range_B           : (H, W) float32 raw range [m], 0 = no return
     corr_AB                    : (H, W, 2) float32 (row, col) in B for every pixel of A, NaN = no match
     corr_BA                    : (H, W, 2) float32 (row, col) in A for every pixel of B, NaN = no match
@@ -414,7 +416,8 @@ def match_frames(fa, fb, model, cfg, info=None):
     pair = dict(signal_A=fa["signal"], signal_B=fb["signal"], reflec_A=fa["reflec"], reflec_B=fb["reflec"],
                 range_A=fa["range"], range_B=fb["range"], corr_AB=corr_ab, corr_BA=corr_ba,
                 corr_range_AB=range_ab, corr_range_BA=range_ba, cycle_err_AB=err_ab, cycle_err_BA=err_ba, T_AB=T_AB, T_AB_odom=T_AB_odom,
-                stamp_A=fa["stamp_ns"], stamp_B=fb["stamp_ns"], icp_fitness=fitness, icp_rmse=rmse)
+                stamp_A=fa["stamp_ns"], stamp_B=fb["stamp_ns"], icp_fitness=fitness, icp_rmse=rmse,
+                image_source=str(fa.get("image_source", "topic")))
     info["result"] = "ok"
     message = (f"ok ({apart}): fitness {fitness:.2f}, ICP - odometry {d_trans * 100:.1f} cm / {d_rot:.2f} deg, "
                f"restarts within {r_trans * 100:.1f} cm / {r_rot:.2f} deg, {num_matches} correspondences ({100 * num_matches / (model.H * model.W):.0f}% of A)")
