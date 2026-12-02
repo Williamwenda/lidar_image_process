@@ -5,7 +5,8 @@ synthetic pair (outputs/synth_<bag>/pairs, lidar_image_study/synth_pairs).
 Which pair (the visualize_pairs section of config.yaml): pair = <folder in outputs/>/<pair>, <pair> a pair file name
 (<frame A>_<frame B>) or its index in the folder (0, 1, ...). By default the pair file is shown as saved: its images
 (IMAGE, e.g. signal_fpn, as trained on, with the augmentation of the train pairs) and correspondences; its warp /
-augmentation (index.csv, augment.csv) is in the title. rematch (ICP routes only): the two frames of the pair are
+augmentation (index.csv, augment.csv) is in the title. An ICP pair file saved with the stored images only (signal,
+reflec) gets a processed IMAGE made from the raw scans in the bag (clean, without the augmentation). rematch (ICP routes only): the two frames of the pair are
 matched again (make_pairs.match_frames, frames = rows of the route's trajectory.csv), which adds the 3-D distance of
 a match, the reason why a pixel has no correspondence, and the 3-D view (plot_3d); a processed IMAGE is then made
 from the raw scans in the bag (clean, without the augmentation).
@@ -14,8 +15,9 @@ Correspondence inspector (2-D):
   Image A on top, image B below, shown upright (rotated 180 deg as in the saved pairs if
   make_pairs.cfg.rotate180). Pixels without a correspondence are tinted blue.
   IMAGE: "signal" / "reflec" = the stored images (the cloud's raw fields; contrast-stretched for display; ICP pairs
-  only), or a processed
-  training image such as "signal_fpn", shown as the network gets it (no stretch).
+  only), or a processed image, shown as the network gets it (no stretch): "phys" = the physics image of
+  lidar_image_study/preprocessing/phys_step_by_step.py (process(scan, uint8=True), its parameters on its top), or a
+  training image of synth_pairs such as "signal_fpn" (needs the synth_pairs calibration).
   * Click a pixel in A (or in B): a line is drawn to its sub-pixel match in the other image, and the
     panels below show the local patches around both points (+ = clicked pixel, x = sub-pixel match)
     and the numbers of the match: sub-pixel coordinates, flow, ranges, forward-backward (cycle)
@@ -49,7 +51,7 @@ import make_pairs
 ######## Parameters: the visualize_pairs section of config.yaml (loaded by config.py) ########
 _p = config.CFG.visualize_pairs
 PAIR = str(_p.pair)                                  # <folder in outputs/>/<pair file name or index>
-IMAGE = _p.image                                     # "signal_fpn", or the stored "signal" / "reflec" (ICP pairs)
+IMAGE = _p.image                                     # "phys", "signal_fpn", or the stored "signal" / "reflec" (ICP pairs)
 REMATCH = bool(getattr(_p, "rematch", False))        # ICP routes: match the two frames again (make_pairs.cfg)
 PLOT_3D = bool(getattr(_p, "plot_3d", False))        # with rematch: the Open3D view (blocks until closed)
 NUM_RANDOM = int(getattr(_p, "num_random", 5))       # random matches of A drawn at the start
@@ -58,7 +60,9 @@ PIXELS_A = list(getattr(_p, "pixels_a", []) or [])   # [row, col] of A (displaye
 ######## Display (fixed) ########
 OUTPUTS_ROOT = config.HERE / "outputs"
 SYNTH_PAIRS_DIR = (config.HERE.parent / "lidar_image_study" / "synth_pairs").resolve()   # makes "signal_fpn" (rematch)
-TOPICS = ("signal", "reflec")   # the stored images; any other IMAGE is a processed image of synth_pairs
+PHYS_DIR = (config.HERE.parent / "lidar_image_study" / "preprocessing").resolve()   # phys_step_by_step.py: "phys"
+PHYS = "phys"                   # IMAGE: the physics image of phys_step_by_step.process (its parameters on its top), 8 bit
+TOPICS = ("signal", "reflec")   # the stored images; any other IMAGE is a processed image (phys, or of synth_pairs)
 PATCH_ROWS, PATCH_COLS = 8, 24  # patch half-size [px]
 FIG_SIZE = (18, 10)
 ALIGN_B = True                  # 3-D: B moved into A's frame with T_AB (False: B in its own frame)
@@ -150,12 +154,15 @@ def explain(view, model, src, row, col, H, W):
     (row, col) in the other scan in display coordinates, or None)."""
     dst = "B" if src == "A" else "A"
     s, d = view[src], view[dst]
+    if s["frame"] is None:   # a synthetic pair: no odometry frames to recompute the match with
+        return ["", f"NO CORRESPONDENCE in {dst} (the reason is not recomputed; synthetic pairs: no",
+                "  return there, the robot body, outside the warped image or a dropout)"], None
     r_raw, c_raw = flip(row, col, H, W)
     reason, pred = make_pairs.explain_no_match(s["frame"], d["frame"], s["T_other_s"], r_raw, c_raw,
                                                model, make_pairs.cfg, names=(src, dst))
-    if s["frame"] is None:   # a saved pair: no odometry frames to recompute the match with
-        return ["", f"NO CORRESPONDENCE in {dst} (saved pair: the reason is not recomputed; synthetic pairs: no",
-                "  return there, the robot body, outside the warped image or a dropout)"], None
+    if reason == "passes every check" and not REMATCH:   # a saved pair with no correspondence here
+        reason += (" now, but the saved pair has none: removed by the augmentation's dropout of B, or make_pairs "
+                   "settings changed since the pair was saved")
     lines = ["", f"NO CORRESPONDENCE in {dst}. Reason:"] + textwrap.wrap(reason, 64, initial_indent="  ",
                                                                          subsequent_indent="  ")
     if pred is None:
@@ -340,9 +347,10 @@ def start_inspector(view, model, H, W, title, out_path):
 
 
 def processed_images(fa, fb, key, route):
-    """The processed image `key` (e.g. signal_fpn) of both frames -> (img_A, img_B) uint16 (uint8 x 257) in the raw
-    scan orientation, like the topics of the pair: the raw scans are read from the route's bag by their stamps and
-    processed by lidar_image_study/synth_pairs (upright, as for training), then turned back to the raw layout."""
+    """The processed image `key` (PHYS, or a synth_pairs image such as signal_fpn) of both frames -> (img_A, img_B)
+    uint16 (uint8 x 257) in the raw scan orientation, like the topics of the pair: the raw scans are read from the
+    route's bag by their stamps and processed upright (as for training) by phys_step_by_step.process (PHYS) or by
+    lidar_image_study/synth_pairs, then turned back to the raw layout."""
     import sys
     sys.path.insert(0, str(SYNTH_PAIRS_DIR))
     import settings as sp_settings   # synth_pairs/settings.py
@@ -350,21 +358,34 @@ def processed_images(fa, fb, key, route):
     from bag_io import upright
     from processing import image_specs, load_calibration, process
     cfg = sp_settings.load(SYNTH_PAIRS_DIR / "config.yaml")
-    spec = next((s for s in image_specs(cfg["processing"]) if s[0] == key), None)
-    if spec is None:
-        raise ValueError(f"image '{key}' is not 'signal', 'reflec' or one of processing.images of "
-                         f"{SYNTH_PAIRS_DIR / 'config.yaml'}: {[s[0] for s in image_specs(cfg['processing'])]}")
     session, bag = session_of(cfg, route)
-    pattern, gains = load_calibration(sp_settings.calibration_file(cfg, session))
+    if key == PHYS:   # the physics image of preprocessing/phys_step_by_step.py: no session calibration needed
+        sys.path.insert(0, str(PHYS_DIR))
+        import phys_step_by_step as phys
+        make = lambda scan: phys.process(dict(R=scan["reflectivity"].astype(np.float32), d=scan["range"],
+                                              valid=scan["valid"], N=scan["intensity"]), uint8=True)[0]
+        source = f"phys_step_by_step.process (pattern {phys.PATTERN}, DPIR {phys.DPIR})"
+    else:
+        spec = next((s for s in image_specs(cfg["processing"]) if s[0] == key), None)
+        if spec is None:
+            raise ValueError(f"image '{key}' is not 'signal', 'reflec', '{PHYS}' or one of processing.images of "
+                             f"{SYNTH_PAIRS_DIR / 'config.yaml'}: {[s[0] for s in image_specs(cfg['processing'])]}")
+        calibration = sp_settings.calibration_file(cfg, session)
+        if not Path(calibration).exists():
+            raise FileNotFoundError(f"image '{key}' needs the synth_pairs calibration {calibration} (run "
+                                    f"lidar_image_study/synth_pairs/calibrate.py), or use image: {PHYS}")
+        pattern, gains = load_calibration(calibration)
+        make = lambda scan: process(scan, spec, pattern, gains)
+        source = f"synth_pairs processing, calibration of session {session}"
     scans = dict(scans_by_stamp(bag["path"], [fa["stamp_ns"], fb["stamp_ns"]]))
     out = []
     for frame in (fa, fb):
         scan = scans[int(frame["stamp_ns"])]
         if not np.allclose(scan["range"], frame["range"], atol=2e-3):
             raise RuntimeError(f"the bag's scan at stamp {frame['stamp_ns']} is not the frame's scan")
-        img = process(upright(scan), spec, pattern, gains)       # upright, as for training
+        img = make(upright(scan))                                       # upright, as for training
         out.append(make_pairs.rotate180(img).astype(np.uint16) * 257)   # back to the raw layout of the pair
-    print(f"{key}: made from the bag {bag['path']} with the calibration of session {session}")
+    print(f"{key}: made from the bag {bag['path']} with {source}")
     return out
 
 
@@ -418,16 +439,39 @@ def show_saved(folder, path):
         pair = {k: z[k] for k in z.files}
     images = sorted({k[:-2] for k in pair if k.endswith(("_A", "_B")) and pair[k].ndim == 2 and pair[k].dtype == np.uint16})
     if f"{IMAGE}_A" not in pair:
-        raise KeyError(f"{folder}/{path.stem} has no image '{IMAGE}': it has {images}")
+        if IMAGE in TOPICS or "stamp_A" not in pair:   # a stored topic, or a synthetic pair: nothing to make it from
+            raise KeyError(f"{folder}/{path.stem} has no image '{IMAGE}': it has {images}")
+        # an ICP pair saved with the topics only: make IMAGE from the route's bag (clean, as with rematch)
+        rot = bool(pair.get("rotated180", False))
+        raw = make_pairs.rotate180 if rot else (lambda img: img)   # the saved layout <-> the raw scan layout
+        frames = [dict(stamp_ns=int(pair[f"stamp_{s}"]), range=raw(pair[f"range_{s}"])) for s in ("A", "B")]
+        pair[f"{IMAGE}_A"], pair[f"{IMAGE}_B"] = (raw(img) for img in processed_images(*frames, IMAGE, folder))
     H, W = pair["corr_AB"].shape[:2]
     view = {s: dict(gray=to_gray(pair[f"{IMAGE}_{s}"]), range=pair[f"range_{s}"], xyz=None,
                     corr=pair[f"corr_{s}{o}"], corr_range=pair[f"corr_range_{s}{o}"], T_other_s=None, frame=None)
             for s, o in (("A", "B"), ("B", "A"))}      # a saved pair is in its display layout already (upright)
+    model = None
+    odometry_dir = OUTPUTS_ROOT / folder / "odometry"
+    if "frame_A" in pair and (odometry_dir / "frames").is_dir():
+        # an ICP pair: its odometry frames, to tell why a pixel has no correspondence and the 3-D distance of a match
+        if bool(pair.get("rotated180", False)) != bool(make_pairs.cfg.rotate180):
+            raise ValueError(f"{path}: rotated180 = {bool(pair['rotated180'])}, but make_pairs.rotate180 = "
+                             f"{make_pairs.cfg.rotate180} in the config (the displayed <-> raw pixels would not match)")
+        files = make_pairs.list_frames(odometry_dir)
+        model = make_pairs.load_model(odometry_dir)
+        rot = make_pairs.rotate180 if make_pairs.cfg.rotate180 else (lambda img: img)
+        T_AB = pair["T_AB"]
+        for s, index, T_other_s in (("A", pair["frame_A"], np.linalg.inv(T_AB)), ("B", pair["frame_B"], T_AB)):
+            frame = make_pairs.load_frame(files[int(index)])
+            if int(frame["stamp_ns"]) != int(pair[f"stamp_{s}"]):
+                raise RuntimeError(f"{path}: frame {int(index)} of {odometry_dir} is not the pair's frame {s} "
+                                   f"(stamps differ: run_odometry.py was run again after make_pairs.py?)")
+            view[s].update(frame=frame, xyz=rot(frame["xyz_undist"]), T_other_s=T_other_s)
     info = pair_info(path)
     print(f"{folder}/{path.stem} ({info}); images in the file: {images}")
     if PLOT_3D:
         print("plot_3d: only with rematch (a saved pair has no undistorted clouds)")
-    inspector = start_inspector(view, None, H, W, f"{folder}/{path.stem}: {info}",
+    inspector = start_inspector(view, model, H, W, f"{folder}/{path.stem}: {info}",
                                 OUTPUTS_ROOT / folder / "vis" / f"inspect_{path.stem}.png")
     plt.show()
     del inspector

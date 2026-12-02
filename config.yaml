@@ -122,11 +122,13 @@ visualize_odometry:
 
 ######## visualize_pairs.py ########
 visualize_pairs:
-  pair: utias_parking/10        # <folder in outputs/>/<pair>: the folder is an ICP route (utias_parking, ...) or synthetic
+  pair: utias_parking/000520_000528   # <folder in outputs/>/<pair>: the folder is an ICP route (utias_parking, ...) or synthetic
                                 # pairs (synth_utias_parking, ...: made by lidar_image_study/synth_pairs/make_pairs.py,
                                 # deleted 2026-11-22, regenerate them first); <pair> is a pair file name
                                 # (e.g. 000010_000038) or its index in the folder (0, 1, ...)
-  image: signal_fpn             # "signal_fpn" (the training image), or the topics "signal" / "reflec" (ICP pairs only)
+  image: phys                   # "phys" (the physics image of lidar_image_study/preprocessing/phys_step_by_step.py),
+                                # "signal_fpn" (the old training image: needs the synth_pairs calibration), or the
+                                # topics "signal" / "reflec" (ICP pairs only)
   rematch: false                # ICP routes only: match the two frames again (ICP) instead of showing the saved pair:
                                 # adds the 3-D distance, why a pixel has no match, and the 3-D view (plot_3d)
   plot_3d: false                # with rematch: an Open3D window of both clouds (blocks until closed)
